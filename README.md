@@ -68,10 +68,18 @@ Keep feature text aligned with these patterns:
 
 - Ensure Calculator is open and visible.
 - Keep at least one Calculator window active.
-- Increase timeout if needed:
+- Increase timeout if needed using optional parameter
 
 ```powershell
 .\Invoke-CalculatorFeature.ps1 -FeaturePath .\features\addition.feature -TimeoutSeconds 20
+```
+
+### Cannot execute script
+
+If errors are reported when trying to run PowerShell scripts directly, you can force a bypass of policy
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\Invoke-CalculatorFeature.ps1 -FeaturePath .\features\addition.feature
 ```
 
 ### Button lookup failures
