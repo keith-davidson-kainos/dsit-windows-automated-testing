@@ -17,27 +17,62 @@ $ErrorActionPreference = 'Stop'
 
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
+Add-Type -AssemblyName Microsoft.VisualBasic
+Add-Type -AssemblyName System.Windows.Forms
+
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+
+public static class CalculatorNativeMethods
+{
+    [DllImport("user32.dll")]
+    public static extern bool SetForegroundWindow(IntPtr hWnd);
+}
+"@
 
 $script:CalculatorDigitIdMap = @{
-    '0' = 'num0Button'
-    '1' = 'num1Button'
-    '2' = 'num2Button'
-    '3' = 'num3Button'
-    '4' = 'num4Button'
-    '5' = 'num5Button'
-    '6' = 'num6Button'
-    '7' = 'num7Button'
-    '8' = 'num8Button'
-    '9' = 'num9Button'
+    '0' = '131'
+    '1' = '83'
+    '2' = '82'
+    '3' = '81'
+    '4' = '137'
+    '5' = '138'
+    '6' = '139'
+    '7' = '134'
+    '8' = '135'
+    '9' = '136'
 }
 
 $script:CalculatorNamedButtonMap = @{
-    'Add' = 'plusButton'
-    'Subtract' = 'minusButton'
-    'Multiply' = 'multiplyButton'
-    'Divide' = 'divideButton'
-    'Equals' = 'equalButton'
-    'Clear' = 'clearButton'
+    'Add' = '80'
+    'Subtract' = '91'
+    'Multiply' = '92'
+    'Divide' = '94'
+    'Equals' = '133'
+    'Clear' = '121'
+}
+
+$script:CalculatorDigitKeyMap = @{
+    '0' = '0'
+    '1' = '1'
+    '2' = '2'
+    '3' = '3'
+    '4' = '4'
+    '5' = '5'
+    '6' = '6'
+    '7' = '7'
+    '8' = '8'
+    '9' = '9'
+}
+
+$script:CalculatorNamedKeyMap = @{
+    'Add' = '{+}'
+    'Subtract' = '-'
+    'Multiply' = '*'
+    'Divide' = '/'
+    'Equals' = '='
+    'Clear' = '{ESC}'
 }
 
 function Get-CalculatorWindow {
@@ -86,6 +121,37 @@ function Get-CalculatorWindow {
     throw 'Could not attach to a running Calculator window. Start Calculator and keep it open, then retry.'
 }
 
+function Set-CalculatorForegroundWindow {
+    param(
+        [Parameter(Mandatory = $true)]
+        [System.Windows.Automation.AutomationElement]$Window
+    )
+
+    $nativeHandle = [IntPtr]$Window.Current.NativeWindowHandle
+    if ($nativeHandle -eq [IntPtr]::Zero) {
+        return
+    }
+
+    [CalculatorNativeMethods]::SetForegroundWindow($nativeHandle) | Out-Null
+    Start-Sleep -Milliseconds 100
+}
+
+function Send-CalculatorKeys {
+    param(
+        [Parameter(Mandatory = $true)]
+        [System.Windows.Automation.AutomationElement]$Window,
+
+        [Parameter(Mandatory = $true)]
+        [string]$Keys
+    )
+
+    Set-CalculatorForegroundWindow -Window $Window
+    [Microsoft.VisualBasic.Interaction]::AppActivate($Window.Current.Name)
+    Start-Sleep -Milliseconds 100
+    [System.Windows.Forms.SendKeys]::SendWait($Keys)
+    Start-Sleep -Milliseconds 100
+}
+
 function Invoke-ButtonByAutomationId {
     param(
         [Parameter(Mandatory = $true)]
@@ -100,16 +166,9 @@ function Invoke-ButtonByAutomationId {
         $AutomationId
     )
 
-    $buttonTypeCondition = New-Object System.Windows.Automation.PropertyCondition(
-        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
-        [System.Windows.Automation.ControlType]::Button
-    )
-
-    $condition = New-Object System.Windows.Automation.AndCondition($idCondition, $buttonTypeCondition)
-
     $button = $Window.FindFirst(
         [System.Windows.Automation.TreeScope]::Descendants,
-        $condition
+        $idCondition
     )
 
     if (-not $button) {
@@ -124,6 +183,12 @@ function Invoke-ButtonByAutomationId {
 
     if ($button.TryGetCurrentPattern([System.Windows.Automation.LegacyIAccessiblePattern]::Pattern, [ref]$patternObj)) {
         ([System.Windows.Automation.LegacyIAccessiblePattern]$patternObj).DoDefaultAction()
+        return
+    }
+
+    $rect = $button.Current.BoundingRectangle
+    if ($rect.Width -gt 0 -and $rect.Height -gt 0) {
+        Send-CalculatorKeys -Window $Window -Keys ' '
         return
     }
 
@@ -145,7 +210,7 @@ function Invoke-CalculatorButton {
         [string]$ButtonName
     )
 
-    Invoke-ButtonByAutomationId -Window $Window -AutomationId $script:CalculatorNamedButtonMap[$ButtonName]
+    Send-CalculatorKeys -Window $Window -Keys $script:CalculatorNamedKeyMap[$ButtonName]
 }
 
 function Enter-CalculatorNumber {
@@ -164,7 +229,7 @@ function Enter-CalculatorNumber {
             throw "Unsupported digit '$digitAsString' while entering number '$Number'."
         }
 
-        Invoke-ButtonByAutomationId -Window $Window -AutomationId $script:CalculatorDigitIdMap[$digitAsString]
+        Send-CalculatorKeys -Window $Window -Keys $script:CalculatorDigitKeyMap[$digitAsString]
     }
 }
 
@@ -184,11 +249,75 @@ function Get-CalculatorResultText {
         $resultCondition
     )
 
-    if (-not $resultElement) {
-        throw 'Could not find result element with AutomationId ''CalculatorResults''.'
+    if ($resultElement) {
+        return $resultElement.Current.Name
     }
 
-    return $resultElement.Current.Name
+    $windowRect = $Window.Current.BoundingRectangle
+    $topBoundary = $windowRect.Y + ($windowRect.Height * 0.35)
+    $controlCondition = New-Object System.Windows.Automation.PropertyCondition(
+        [System.Windows.Automation.AutomationElement]::IsControlElementProperty,
+        $true
+    )
+
+    $allElements = $Window.FindAll(
+        [System.Windows.Automation.TreeScope]::Descendants,
+        $controlCondition
+    )
+
+    $namedCandidates = New-Object System.Collections.Generic.List[object]
+
+    foreach ($element in $allElements) {
+        $name = $element.Current.Name
+        $rect = $element.Current.BoundingRectangle
+
+        if (-not $name) {
+            continue
+        }
+
+        if ($rect.Width -le 0 -or $rect.Height -le 0) {
+            continue
+        }
+
+        if ($rect.Y -gt $topBoundary) {
+            continue
+        }
+
+        $namedCandidates.Add([pscustomobject]@{
+            Element = $element
+            Name = $name
+            AutomationId = $element.Current.AutomationId
+            Area = $rect.Width * $rect.Height
+            Y = $rect.Y
+            X = $rect.X
+        })
+    }
+
+    $preferredCandidate = $namedCandidates |
+        Sort-Object -Property @{ Expression = 'Area'; Descending = $true }, @{ Expression = 'Y'; Descending = $false }, @{ Expression = 'X'; Descending = $false } |
+        Select-Object -First 1
+
+    if ($preferredCandidate) {
+        return $preferredCandidate.Name
+    }
+
+    foreach ($fallbackAutomationId in @('150', '158', '160', '401', '404')) {
+        $fallbackCondition = New-Object System.Windows.Automation.PropertyCondition(
+            [System.Windows.Automation.AutomationElement]::AutomationIdProperty,
+            $fallbackAutomationId
+        )
+
+        $fallbackElement = $Window.FindFirst(
+            [System.Windows.Automation.TreeScope]::Descendants,
+            $fallbackCondition
+        )
+
+        if ($fallbackElement -and $fallbackElement.Current.Name) {
+            return $fallbackElement.Current.Name
+        }
+    }
+
+    throw 'Could not find a readable calculator result element.'
 }
 
 function Read-CalculatorResult {

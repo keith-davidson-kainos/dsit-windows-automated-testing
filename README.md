@@ -58,9 +58,14 @@ Keep feature text aligned with these patterns:
 
 ## Result Handling Notes
 
-- UIA result text is read from `CalculatorResults`.
+- UIA result text is read from `CalculatorResults` when available, with fallbacks for Calculator builds that expose different display elements.
 - Numeric assertions normalize strings like `Display is 1,234` into numeric values before comparison.
 - Input numbers are validated in the range `0..999999` for direct script parameters.
+
+## Input Handling Notes
+
+- Calculator input is sent by keyboard to the foreground Calculator window.
+- This avoids version-specific failures where Calculator keys are exposed as non-invokable UI Automation panes instead of standard buttons.
 
 ## Troubleshooting
 
@@ -84,8 +89,9 @@ powershell -ExecutionPolicy Bypass -File .\Invoke-CalculatorFeature.ps1 -Feature
 
 ### Button lookup failures
 
-- Windows updates can change UI Automation IDs.
-- Update button mappings in `calculatorSteps.ps1` if IDs differ.
+- Some Calculator builds expose controls as non-invokable panes rather than standard buttons.
+- The current implementation uses keyboard input as the primary interaction method, so direct button lookup should no longer be the first thing to debug.
+- If input stops working, first verify that Calculator is the active foreground window when the script runs.
 
 ## Adding New Features
 
